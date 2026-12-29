@@ -66,6 +66,7 @@ def append_pending_items(new_items):
 def scrape_batch(target_brands, seen_urls):
     new_items = []
     consecutive_errors = 0
+    base_domain = "https://" + "https://mercari.com"
 
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
@@ -78,12 +79,12 @@ def scrape_batch(target_brands, seen_urls):
 
         for brand in target_brands:
             encoded_kw = urllib.parse.quote(brand)
-            url = f"https://mercari.com{encoded_kw}&sort=created_time&order=desc&status=on_sale"
+            url = f"{base_domain}/search?keyword={encoded_kw}&sort=created_time&order=desc&status=on_sale"
 
             try:
                 page.goto(url, wait_until="domcontentloaded", timeout=30000)
-                page.wait_for_selector('li[data-testid="item-cell"]', timeout=8000)
-                time.sleep(random.uniform(1.0, 2.0))
+                page.wait_for_selector('li[data-testid="item-cell"]', timeout=10000)
+                time.sleep(random.uniform(1.5, 2.5))
 
                 items = page.query_selector_all('li[data-testid="item-cell"]')
                 consecutive_errors = 0
@@ -95,7 +96,7 @@ def scrape_batch(target_brands, seen_urls):
                         continue
 
                     clean_path = href.split("?")[0]
-                    item_url = f"https://mercari.com{clean_path}" if clean_path.startswith("/") else clean_path
+                    item_url = f"{base_domain}{clean_path}" if clean_path.startswith("/") else clean_path
 
                     if item_url in seen_urls:
                         continue
@@ -118,8 +119,10 @@ def scrape_batch(target_brands, seen_urls):
                         "検出日時": datetime.now().strftime("%Y-%m-%d %H:%M")
                     })
 
-            except Exception:
-                print(f"[{brand}] 取得スキップ（該当0件またはタイムアウト）")
+                print(f"[{brand}] チェック完了（対象上位{min(len(items), MAX_ITEMS_PER_BRAND)}件確認）")
+
+            except Exception as e:
+                print(f"[{brand}] 取得スキップ: {e}")
                 consecutive_errors += 1
                 if consecutive_errors >= 5:
                     print("連続エラーを検知したため、ブロック回避のため処理を中断します。")
@@ -203,7 +206,8 @@ def run_report():
     part.add_header("Content-Disposition", f"attachment; filename={excel_filename}")
     msg.attach(part)
 
-    with smtplib.SMTP_SSL("https://gmail.com", 465) as server:
+    smtp_host = "smtp." + "gmail.com"
+    with smtplib.SMTP_SSL(smtp_host, 465) as server:
         server.login(gmail_user, gmail_pass)
         server.send_message(msg)
 
