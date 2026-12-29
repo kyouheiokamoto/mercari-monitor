@@ -64,7 +64,7 @@ def append_pending_items(new_items):
 
 
 def scrape_batch(target_brands, seen_urls):
-    from playwright.sync_api import sync_playwright  # ← ここに移動
+    from playwright.sync_api import sync_playwright
     new_items = []
     consecutive_errors = 0
     base_domain = "https://jp." + "mercari.com"
@@ -80,6 +80,7 @@ def scrape_batch(target_brands, seen_urls):
 
         for brand in target_brands:
             encoded_kw = urllib.parse.quote(brand)
+            # ファッション(category_id=3088)・新着順・販売中のみで検索
             url = f"{base_domain}/search?keyword={encoded_kw}&category_id=3088&sort=created_time&order=desc&status=on_sale"
 
             try:
@@ -102,7 +103,7 @@ def scrape_batch(target_brands, seen_urls):
                     if item_url in seen_urls:
                         continue
 
-                    # テキスト情報とaria-labelの両方を取得して確実に抽出
+                    # テキスト情報とaria-labelを取得
                     item_text = item.inner_text()
                     thumb_el = item.query_selector('[role="img"]')
                     aria_label = thumb_el.get_attribute('aria-label') if thumb_el else ""
@@ -112,21 +113,45 @@ def scrape_batch(target_brands, seen_urls):
                     if name_el and name_el.inner_text().strip():
                         title = name_el.inner_text().strip()
                     elif aria_label:
-                        # aria-labelの「〜の画像 ¥12,000」から金額部分を除いて商品名にする
-                        title = re.sub(r'\s*[¥￥]\s*[\d,]+.*$', '', aria_label).replace("の画像", "").strip()
+                        title = re.sub(r'\s*[¥￥]?\s*[\d,]+円?.*$', '', aria_label).replace("の画像", "").strip()
                     else:
                         title = item_text.split('\n')[0].strip()
 
-                    # 金額の取得（DOMテキスト → aria-label の順で「¥数字」を検索）
-                    price_match = re.search(r'[¥￥]\s*([\d,]+)', item_text)
-                    if not price_match and aria_label:
-                        price_match = re.search(r'[¥￥]\s*([\d,]+)', aria_label)
+                    # --- 金額の取得（4段階フォールバック） ---
+                    price = None
 
-                    if price_match:
-                        # カンマを除去して数値（例: 12000）として保存（Excelでソートしやすくするため）
-                        price = int(price_match.group(1).replace(",", ""))
-                    else:
+                    # 方法1: price関連の属性（classやdata-testid）を持つ要素から数字を抽出
+                    price_el = item.query_selector('[class*="price" i], [data-testid*="price" i]')
+                    if price_el:
+                        m = re.search(r'([\d,]+)', price_el.inner_text())
+                        if m:
+                            price = int(m.group(1).replace(",", ""))
+
+                    # 方法2: ¥記号付きの数字をテキスト全体・aria-labelから検索（改行対応）
+                    if price is None:
+                        for target_str in [item_text, aria_label]:
+                            m = re.search(r'[¥￥]\s*([\d,]+)', target_str)
+                            if m:
+                                price = int(m.group(1).replace(",", ""))
+                                break
+
+                    # 方法3: テキストを行ごとに分割し、数字とカンマだけの行（例: "12,800"）を探す
+                    if price is None:
+                        for line in item_text.split('\n'):
+                            clean_line = line.strip()
+                            if re.fullmatch(r'[\d,]+', clean_line):
+                                val = int(clean_line.replace(",", ""))
+                                if val >= 300:  # メルカリの最低出品価格は300円
+                                    price = val
+                                    break
+
+                    # どうしても取れなかった場合（原因特定用に1件だけHTML構造をログ出力）
+                    if price is None:
                         price = "取得不可"
+                        if len(new_items) == 0:
+                            print(f"[デバッグ用HTML] {item.inner_html()[:500]}")
+
+                    seen_urls.add(item_url)
                     new_items.append({
                         "ブランド名": brand,
                         "商品名": title,
@@ -148,7 +173,6 @@ def scrape_batch(target_brands, seen_urls):
 
         browser.close()
     return new_items
-
 
 def run_scrape():
     all_brands = load_list(BRANDS_FILE)
