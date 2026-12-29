@@ -14,9 +14,9 @@ from email import encoders
 import pandas as pd
 
 # --- 設定値 ---
-BATCH_SIZE = 25          # 1回の実行で検索するブランド数
-MAX_ITEMS_PER_BRAND = 15 # 1ブランドあたりチェックする新着件数
-MAX_SEEN_URLS = 50000    # seen_urls.txtの最大保持行数
+BATCH_SIZE = 28          # 1回の実行で検索するブランド数
+MAX_ITEMS_PER_BRAND = 30 # 1ブランドあたりチェックする新着件数
+MAX_SEEN_URLS = 300000    # seen_urls.txtの最大保持行数
 
 BRANDS_FILE = "brands.txt"
 STATE_FILE = "state.json"
@@ -97,9 +97,11 @@ def scrape_batch(target_brands, seen_urls):
                 page.goto(url, wait_until="domcontentloaded", timeout=30000)
                 page.wait_for_selector('li[data-testid="item-cell"]', timeout=10000)
 
-                # 遅延読み込み(Lazy Load)対策：下へスクロール
-                page.evaluate("window.scrollBy(0, 1000)")
-                time.sleep(random.uniform(1.5, 2.5))
+                # 30件目まで確実に描画させるため2段階スクロール
+                page.evaluate("window.scrollBy(0, 1500)")
+                time.sleep(1.0)
+                page.evaluate("window.scrollBy(0, 1500)")
+                time.sleep(random.uniform(1.0, 2.0))
 
                 items = page.query_selector_all('li[data-testid="item-cell"]')
                 consecutive_errors = 0
@@ -154,7 +156,7 @@ def scrape_batch(target_brands, seen_urls):
             except Exception as e:
                 print(f"[{brand}] 取得スキップ: {e}")
                 consecutive_errors += 1
-                if consecutive_errors >= 5:
+                if consecutive_errors >= 10:
                     print("連続エラーを検知したため、ブロック回避のため処理を中断します。")
                     break
 
