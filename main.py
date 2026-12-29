@@ -11,7 +11,6 @@ from email.mime.text import MIMEText
 from email.mime.base import MIMEBase
 from email import encoders
 import pandas as pd
-from playwright.sync_api import sync_playwright
 
 # --- 設定値 ---
 BATCH_SIZE = 25          # 1回の実行で検索するブランド数
@@ -64,6 +63,7 @@ def append_pending_items(new_items):
 
 
 def scrape_batch(target_brands, seen_urls):
+    from playwright.sync_api import sync_playwright  # ← ここに移動
     new_items = []
     consecutive_errors = 0
     base_domain = "https://jp." + "mercari.com"
