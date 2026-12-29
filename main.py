@@ -62,7 +62,6 @@ def append_pending_items(new_items):
         df_combined = df_new
     df_combined.to_csv(PENDING_FILE, index=False, encoding="utf-8-sig")
 
-
 def scrape_batch(target_brands, seen_urls):
     from playwright.sync_api import sync_playwright
     new_items = []
@@ -86,6 +85,9 @@ def scrape_batch(target_brands, seen_urls):
             try:
                 page.goto(url, wait_until="domcontentloaded", timeout=30000)
                 page.wait_for_selector('li[data-testid="item-cell"]', timeout=10000)
+                
+                # 遅延読み込み(Lazy Load)対策：少し下へスクロールして要素を確実に描画させる
+                page.evaluate("window.scrollBy(0, 1000)")
                 time.sleep(random.uniform(1.5, 2.5))
 
                 items = page.query_selector_all('li[data-testid="item-cell"]')
@@ -103,53 +105,43 @@ def scrape_batch(target_brands, seen_urls):
                     if item_url in seen_urls:
                         continue
 
-                    # テキスト情報とaria-labelを取得
+                    # カード内の全テキストと、全aria-label属性を収集
                     item_text = item.inner_text()
-                    thumb_el = item.query_selector('[role="img"]')
-                    aria_label = thumb_el.get_attribute('aria-label') if thumb_el else ""
+                    aria_labels = [
+                        el.get_attribute('aria-label')
+                        for el in item.query_selector_all('[aria-label]')
+                        if el.get_attribute('aria-label')
+                    ]
+                    combined_aria = " ".join(aria_labels)
 
                     # 商品名の取得
                     name_el = item.query_selector('[data-testid="thumbnail-item-name"]')
                     if name_el and name_el.inner_text().strip():
                         title = name_el.inner_text().strip()
-                    elif aria_label:
-                        title = re.sub(r'\s*[¥￥]?\s*[\d,]+円?.*$', '', aria_label).replace("の画像", "").strip()
+                    elif aria_labels:
+                        title = re.sub(r'\s*[¥￥]\s*[\d,]+.*$', '', aria_labels[0]).replace("のサムネイル", "").replace("の画像", "").strip()
                     else:
                         title = item_text.split('\n')[0].strip()
 
-                    # --- 金額の取得（4段階フォールバック） ---
+                    # --- 金額の取得（¥記号の直後にある金額だけを厳密に抽出） ---
                     price = None
 
-                    # 方法1: price関連の属性（classやdata-testid）を持つ要素から数字を抽出
-                    price_el = item.query_selector('[class*="price" i], [data-testid*="price" i]')
-                    if price_el:
-                        m = re.search(r'([\d,]+)', price_el.inner_text())
-                        if m:
-                            price = int(m.group(1).replace(",", ""))
+                    # 1. aria-label内から「¥数字」を検索（最も正確）
+                    m_aria = re.search(r'[¥￥]\s*([\d,]+)', combined_aria)
+                    if m_aria:
+                        price = int(m_aria.group(1).replace(",", ""))
 
-                    # 方法2: ¥記号付きの数字をテキスト全体・aria-labelから検索（改行対応）
+                    # 2. DOMテキスト全体から「¥数字」を検索（¥と数字の間の改行も許容）
                     if price is None:
-                        for target_str in [item_text, aria_label]:
-                            m = re.search(r'[¥￥]\s*([\d,]+)', target_str)
-                            if m:
-                                price = int(m.group(1).replace(",", ""))
-                                break
+                        m_text = re.search(r'[¥￥]\s*([\d,]+)', item_text)
+                        if m_text:
+                            price = int(m_text.group(1).replace(",", ""))
 
-                    # 方法3: テキストを行ごとに分割し、数字とカンマだけの行（例: "12,800"）を探す
-                    if price is None:
-                        for line in item_text.split('\n'):
-                            clean_line = line.strip()
-                            if re.fullmatch(r'[\d,]+', clean_line):
-                                val = int(clean_line.replace(",", ""))
-                                if val >= 300:  # メルカリの最低出品価格は300円
-                                    price = val
-                                    break
-
-                    # どうしても取れなかった場合（原因特定用に1件だけHTML構造をログ出力）
+                    # 3. 取得できなかった場合（原因特定用に1件だけテキストとaria-labelを出力）
                     if price is None:
                         price = "取得不可"
                         if len(new_items) == 0:
-                            print(f"[デバッグ用HTML] {item.inner_html()[:500]}")
+                            print(f"[デバッグ] aria={combined_aria} / text={repr(item_text)}")
 
                     seen_urls.add(item_url)
                     new_items.append({
