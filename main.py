@@ -1,4 +1,5 @@
 import os
+import re  # ← この1行を追加
 import sys
 import json
 import time
@@ -101,16 +102,31 @@ def scrape_batch(target_brands, seen_urls):
                     if item_url in seen_urls:
                         continue
 
+                    # テキスト情報とaria-labelの両方を取得して確実に抽出
+                    item_text = item.inner_text()
                     thumb_el = item.query_selector('[role="img"]')
                     aria_label = thumb_el.get_attribute('aria-label') if thumb_el else ""
 
+                    # 商品名の取得
                     name_el = item.query_selector('[data-testid="thumbnail-item-name"]')
-                    price_el = item.query_selector('[class*="number"]')
+                    if name_el and name_el.inner_text().strip():
+                        title = name_el.inner_text().strip()
+                    elif aria_label:
+                        # aria-labelの「〜の画像 ¥12,000」から金額部分を除いて商品名にする
+                        title = re.sub(r'\s*[¥￥]\s*[\d,]+.*$', '', aria_label).replace("の画像", "").strip()
+                    else:
+                        title = item_text.split('\n')[0].strip()
 
-                    title = name_el.inner_text().strip() if name_el else aria_label
-                    price = price_el.inner_text().strip() if price_el else "取得不可"
+                    # 金額の取得（DOMテキスト → aria-label の順で「¥数字」を検索）
+                    price_match = re.search(r'[¥￥]\s*([\d,]+)', item_text)
+                    if not price_match and aria_label:
+                        price_match = re.search(r'[¥￥]\s*([\d,]+)', aria_label)
 
-                    seen_urls.add(item_url)
+                    if price_match:
+                        # カンマを除去して数値（例: 12000）として保存（Excelでソートしやすくするため）
+                        price = int(price_match.group(1).replace(",", ""))
+                    else:
+                        price = "取得不可"
                     new_items.append({
                         "ブランド名": brand,
                         "商品名": title,
