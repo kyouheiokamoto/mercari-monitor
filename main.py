@@ -73,8 +73,19 @@ def scrape_batch(target_brands, seen_urls):
         context = browser.new_context(
             user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
             viewport={"width": 1280, "height": 800},
-            locale="ja-JP"
+            locale="ja-JP",
+            timezone_id="Asia/Tokyo"
         )
+        # 日本国内アクセスとして認識させるためのCookie・LocalStorage設定
+        context.add_init_script("""
+            localStorage.setItem('currency', 'JPY');
+            localStorage.setItem('country', 'JP');
+        """)
+        context.add_cookies([
+            {"name": "currency", "value": "JPY", "domain": ".mercari.com", "path": "/"},
+            {"name": "country_code", "value": "JP", "domain": ".mercari.com", "path": "/"}
+        ])
+
         page = context.new_page()
 
         for brand in target_brands:
@@ -85,8 +96,8 @@ def scrape_batch(target_brands, seen_urls):
             try:
                 page.goto(url, wait_until="domcontentloaded", timeout=30000)
                 page.wait_for_selector('li[data-testid="item-cell"]', timeout=10000)
-                
-                # 遅延読み込み(Lazy Load)対策：少し下へスクロールして要素を確実に描画させる
+
+                # 遅延読み込み(Lazy Load)対策：下へスクロール
                 page.evaluate("window.scrollBy(0, 1000)")
                 time.sleep(random.uniform(1.5, 2.5))
 
@@ -105,43 +116,29 @@ def scrape_batch(target_brands, seen_urls):
                     if item_url in seen_urls:
                         continue
 
-                    # カード内の全テキストと、全aria-label属性を収集
                     item_text = item.inner_text()
-                    aria_labels = [
-                        el.get_attribute('aria-label')
-                        for el in item.query_selector_all('[aria-label]')
-                        if el.get_attribute('aria-label')
-                    ]
-                    combined_aria = " ".join(aria_labels)
+                    lines = [line.strip() for line in item_text.split('\n') if line.strip()]
 
-                    # 商品名の取得
+                    # 商品名の取得（DOM要素 → テキストの最終行の順）
                     name_el = item.query_selector('[data-testid="thumbnail-item-name"]')
                     if name_el and name_el.inner_text().strip():
                         title = name_el.inner_text().strip()
-                    elif aria_labels:
-                        title = re.sub(r'\s*[¥￥]\s*[\d,]+.*$', '', aria_labels[0]).replace("のサムネイル", "").replace("の画像", "").strip()
                     else:
-                        title = item_text.split('\n')[0].strip()
+                        # text='US$\n50.83\n\n商品名' の構造なので最後の行が商品名
+                        title = lines[-1] if lines else "商品名不明"
 
-                    # --- 金額の取得（¥記号の直後にある金額だけを厳密に抽出） ---
-                    price = None
+                    # --- 金額の取得（日本円 ¥ と 米ドル US$ の両方に対応） ---
+                    price = "取得不可"
 
-                    # 1. aria-label内から「¥数字」を検索（最も正確）
-                    m_aria = re.search(r'[¥￥]\s*([\d,]+)', combined_aria)
-                    if m_aria:
-                        price = int(m_aria.group(1).replace(",", ""))
-
-                    # 2. DOMテキスト全体から「¥数字」を検索（¥と数字の間の改行も許容）
-                    if price is None:
-                        m_text = re.search(r'[¥￥]\s*([\d,]+)', item_text)
-                        if m_text:
-                            price = int(m_text.group(1).replace(",", ""))
-
-                    # 3. 取得できなかった場合（原因特定用に1件だけテキストとaria-labelを出力）
-                    if price is None:
-                        price = "取得不可"
-                        if len(new_items) == 0:
-                            print(f"[デバッグ] aria={combined_aria} / text={repr(item_text)}")
+                    # 1. 日本円（¥12,000）で表示された場合
+                    m_jpy = re.search(r'[¥￥]\s*([\d,]+)', item_text)
+                    if m_jpy:
+                        price = int(m_jpy.group(1).replace(",", ""))
+                    else:
+                        # 2. 米国IP判定で米ドル（US$ 50.83）になった場合
+                        m_usd = re.search(r'US\$\s*([\d,.]+)', item_text)
+                        if m_usd:
+                            price = f"US${m_usd.group(1)}"
 
                     seen_urls.add(item_url)
                     new_items.append({
@@ -165,6 +162,7 @@ def scrape_batch(target_brands, seen_urls):
 
         browser.close()
     return new_items
+
 
 def run_scrape():
     all_brands = load_list(BRANDS_FILE)
