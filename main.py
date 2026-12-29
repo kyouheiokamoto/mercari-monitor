@@ -244,9 +244,11 @@ def run_report():
         server.send_message(msg)
 
     print(f"日次レポート送信完了: {item_count}件")
-
+    # 送信完了後、蓄積用CSVと一時Excelを削除してリセット
     os.remove(PENDING_FILE)
-    print("蓄積リスト（pending_items.csv）をリセットしました。")
+    if os.path.exists(excel_filename):
+        os.remove(excel_filename)
+    print("蓄積リスト（pending_items.csv）と一時Excelをリセットしました。")
 
 
 if __name__ == "__main__":
