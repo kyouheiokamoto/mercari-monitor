@@ -66,7 +66,7 @@ def append_pending_items(new_items):
 def scrape_batch(target_brands, seen_urls):
     new_items = []
     consecutive_errors = 0
-    base_domain = "https://" + "https://mercari.com"
+    base_domain = "https://jp." + "mercari.com"
 
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
