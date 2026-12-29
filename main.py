@@ -79,7 +79,7 @@ def scrape_batch(target_brands, seen_urls):
 
         for brand in target_brands:
             encoded_kw = urllib.parse.quote(brand)
-            url = f"{base_domain}/search?keyword={encoded_kw}&sort=created_time&order=desc&status=on_sale"
+            url = f"{base_domain}/search?keyword={encoded_kw}&category_id=3088&sort=created_time&order=desc&status=on_sale"
 
             try:
                 page.goto(url, wait_until="domcontentloaded", timeout=30000)
