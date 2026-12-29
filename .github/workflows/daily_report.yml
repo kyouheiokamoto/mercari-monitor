@@ -36,4 +36,8 @@ jobs:
           git config --global user.name "github-actions[bot]"
           git config --global user.email "github-actions[bot]@https://github.com"
           git add -A
-          git diff --quiet && git diff --staged --quiet || (git commit -m "Clear pending items after daily report" && git push)
+          if ! git diff --quiet || ! git diff --staged --quiet; then
+            git commit -m "Clear pending items after daily report"
+            git pull --rebase origin main
+            git push
+          fi
